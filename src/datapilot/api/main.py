@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import uuid
 from contextlib import asynccontextmanager
 from typing import Any
-import uuid
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -47,7 +47,7 @@ def create_app(
         yield
 
     fastapi_app = FastAPI(
-        title="DataPilot AI – Agentic Data Engineering & Analytics API",
+        title="DataPilot AI - Agentic Data Engineering & Analytics API",
         description=(
             "Modular FastAPI control plane for PySpark Medallion ETL (Bronze/Silver/Gold), "
             "data quality gates, Google Gemini diagnostic tool-calling with human approval, "

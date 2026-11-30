@@ -78,7 +78,7 @@ def main() -> int:
                     "--S3_BRONZE_URI": f"{s3_base}/bronze/{updated.batch_id}",
                     "--S3_SILVER_URI": f"{s3_base}/silver/{updated.batch_id}",
                     "--S3_QUARANTINE_URI": f"{s3_base}/quarantine/{updated.batch_id}",
-                    "--S3_GOLD_URI": f"{s3_base}/gold/{updated.batch_id}",
+                    "--S3_GOLD_URI": f"{s3_base}/gold",
                     "--BATCH_ID": updated.batch_id,
                 },
             )

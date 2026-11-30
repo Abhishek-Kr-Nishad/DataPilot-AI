@@ -118,7 +118,7 @@ class ApprovalStore:
                 rec = RecoveryRecommendation.model_validate_json(path.read_text(encoding="utf-8"))
                 if run_id is None or rec.run_id == run_id:
                     items.append(rec)
-            except Exception as exc:
+            except (OSError, ValueError) as exc:
                 logger.warning("Skipping unreadable recommendation %s: %s", path.name, exc)
         items.sort(key=lambda r: r.created_at, reverse=True)
         return items
@@ -224,7 +224,7 @@ class ApprovalStore:
         for path in self.decisions_dir.glob("*.json"):
             try:
                 events.append(ApprovalDecision.model_validate_json(path.read_text(encoding="utf-8")))
-            except Exception as exc:
+            except (OSError, ValueError) as exc:
                 logger.warning("Skipping unreadable approval event %s: %s", path.name, exc)
         events.sort(key=lambda e: e.decided_at, reverse=True)
         return events

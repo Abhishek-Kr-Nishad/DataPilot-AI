@@ -1,9 +1,9 @@
 """Backward-compatible re-export of core configuration."""
 
 from datapilot.core.config import (
-    AWSDeploymentConfig,
     AgentMode,
     AppSettings,
+    AWSDeploymentConfig,
     ConfigurationError,
     ExecutionMode,
     LocalExecutionConfig,

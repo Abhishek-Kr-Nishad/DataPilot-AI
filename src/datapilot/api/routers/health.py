@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends
 
 from datapilot import __version__
@@ -9,10 +11,11 @@ from datapilot.dependencies.container import ServiceContainer, get_container
 from datapilot.schemas.api import HealthResponse
 
 router = APIRouter(tags=["Health"])
+ContainerDep = Annotated[ServiceContainer, Depends(get_container)]
 
 
 @router.get("/health", response_model=HealthResponse)
-def health_check(container: ServiceContainer = Depends(get_container)) -> HealthResponse:
+def health_check(container: ContainerDep) -> HealthResponse:
     """Return service health, active execution mode, DB dialect, and sanitized AWS readiness."""
     cfg = container.settings
     db_backend = (

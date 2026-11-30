@@ -1,9 +1,12 @@
--- Gold Analytical Aggregation Tables
+-- Gold Analytical Aggregation Tables (Currency-separated, recognized revenue only)
 -- Replace <YOUR_BUCKET> with your AWS_S3_BUCKET value before executing in Athena.
 CREATE EXTERNAL TABLE IF NOT EXISTS datapilot_ecommerce_db.gold_daily_revenue (
   order_date date,
+  currency string,
   total_orders bigint,
+  recognized_orders bigint,
   completed_orders bigint,
+  cancelled_or_returned_orders bigint,
   total_units bigint,
   gross_revenue double,
   total_discounts double,
@@ -15,7 +18,9 @@ LOCATION 's3://<YOUR_BUCKET>/datapilot-ai/gold/daily_revenue/';
 
 CREATE EXTERNAL TABLE IF NOT EXISTS datapilot_ecommerce_db.gold_category_performance (
   category string,
+  currency string,
   total_orders bigint,
+  recognized_orders bigint,
   total_units bigint,
   gross_revenue double,
   net_revenue double,
@@ -39,6 +44,7 @@ LOCATION 's3://<YOUR_BUCKET>/datapilot-ai/gold/regional_sales/';
 
 CREATE EXTERNAL TABLE IF NOT EXISTS datapilot_ecommerce_db.gold_customer_ltv_summary (
   customer_id string,
+  currency string,
   order_count bigint,
   total_units bigint,
   lifetime_net_spend double,

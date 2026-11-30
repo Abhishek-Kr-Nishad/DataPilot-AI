@@ -1,10 +1,10 @@
 """Pydantic schemas for domain contracts and FastAPI endpoints."""
 
 from datapilot.schemas.api import (
+    AnalyticsSummaryResponse,
     ApprovalDecisionRequest,
     AthenaSQLResponse,
     AWSSyncResponse,
-    AnalyticsSummaryResponse,
     DiagnoseRequest,
     HealthResponse,
     LayerPreviewResponse,

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 import re
+from pathlib import Path
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.concurrency import run_in_threadpool
@@ -24,6 +25,8 @@ from datapilot.schemas.domain import PipelineRunRecord
 
 router = APIRouter(prefix="/api/v1/pipeline", tags=["Pipeline"])
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+ContainerDep = Annotated[ServiceContainer, Depends(get_container)]
+PipelineSvcDep = Annotated[PipelineService, Depends(get_pipeline_service)]
 
 
 def _validate_id(value: str, label: str) -> str:
@@ -43,7 +46,7 @@ def _validate_id(value: str, label: str) -> str:
 )
 def run_synthetic_pipeline(
     payload: PipelineRunRequest,
-    service: PipelineService = Depends(get_pipeline_service),
+    service: PipelineSvcDep,
 ) -> PipelineRunResponse:
     """Generate a reproducible synthetic batch and run the Medallion PySpark ETL pipeline."""
     try:
@@ -64,11 +67,11 @@ def run_synthetic_pipeline(
     status_code=status.HTTP_201_CREATED,
 )
 async def upload_csv_and_run(
-    file: UploadFile = File(...),
+    file: Annotated[UploadFile, File(...)],
+    container: ContainerDep,
+    service: PipelineSvcDep,
     fail_on_quality_error: bool = Form(True),
     sync_to_aws: bool = Form(False),
-    container: ServiceContainer = Depends(get_container),
-    service: PipelineService = Depends(get_pipeline_service),
 ) -> PipelineRunResponse:
     """Upload a raw CSV file and process it through Bronze -> Silver -> Quality -> Gold."""
     raw_name = Path(file.filename or "uploaded.csv").name
@@ -114,8 +117,8 @@ async def upload_csv_and_run(
 
 @router.get("/status", response_model=PipelineStatusResponse)
 def get_pipeline_status(
+    service: PipelineSvcDep,
     run_id: str | None = None,
-    service: PipelineService = Depends(get_pipeline_service),
 ) -> PipelineStatusResponse:
     """Return aggregate run counters and status for the latest (or specified) run."""
     safe_id = _validate_id(run_id, "run_id") if run_id else None
@@ -130,18 +133,19 @@ def get_pipeline_status(
 
 @router.get("/runs", response_model=list[PipelineRunRecord])
 def list_pipeline_runs(
+    service: PipelineSvcDep,
     limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     run_status: str | None = Query(default=None, alias="status"),
-    service: PipelineService = Depends(get_pipeline_service),
 ) -> list[PipelineRunRecord]:
-    """List pipeline execution manifests newest-first."""
-    return service.list_runs(limit=limit, status_filter=run_status)
+    """List pipeline execution manifests newest-first with SQL-level status filtering."""
+    return service.list_runs(limit=limit, offset=offset, status_filter=run_status)
 
 
 @router.get("/runs/{run_id}", response_model=PipelineRunRecord)
 def get_pipeline_run(
     run_id: str,
-    service: PipelineService = Depends(get_pipeline_service),
+    service: PipelineSvcDep,
 ) -> PipelineRunRecord:
     """Retrieve a single pipeline run manifest by run_id."""
     safe_id = _validate_id(run_id, "run_id")
@@ -158,8 +162,8 @@ def get_pipeline_run(
 def preview_medallion_layer(
     run_id: str,
     layer: str,
+    service: PipelineSvcDep,
     limit: int = Query(100, ge=1, le=1000),
-    service: PipelineService = Depends(get_pipeline_service),
 ) -> LayerPreviewResponse:
     """Preview materialized Parquet rows for a Bronze, Silver, Quarantine, or Gold layer."""
     safe_id = _validate_id(run_id, "run_id")

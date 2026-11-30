@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import SecretStr
 import pytest
+from pydantic import SecretStr
 
 from datapilot.core.config import ConfigurationError, load_settings
 from datapilot.core.logging import get_logger, redact_secrets
@@ -169,3 +169,27 @@ def test_sqlalchemy_and_local_metadata_store_and_storage(tmp_path: Path) -> None
     storage.upload_file(sample_file, "bronze/sample.txt")
     assert storage.exists("bronze/sample.txt")
     assert storage.list_objects("bronze") == ["bronze/sample.txt"]
+
+    # Verify LocalMetadataStore (JSON backend) filtering, offset/limit, and count_runs_by_status
+    json_only = LocalMetadataStore(tmp_path / "json_only_reports")
+    for idx, st in enumerate(["FAILED", "QUALITY_FAILED", "SUCCESS", "SUCCESS"]):
+        json_only.save_run(
+            PipelineRunRecord(
+                run_id=f"jrun_{idx:02d}",
+                batch_id=f"jrun_{idx:02d}",
+                started_at=f"2026-01-01T0{idx}:00:00Z",
+                status=st,  # type: ignore[arg-type]
+                requested_mode="local",
+                effective_mode="local",
+                source_file="orders.csv",
+            )
+        )
+    assert [r.run_id for r in json_only.list_runs(limit=2, offset=1)] == ["jrun_02", "jrun_01"]
+    assert [r.run_id for r in json_only.list_runs(limit=5, status_filter="FAILED")] == ["jrun_00"]
+    assert json_only.list_runs(limit=5, status_filter="RUNNING") == []
+    assert json_only.count_runs_by_status() == {
+        "total": 4,
+        "FAILED": 1,
+        "QUALITY_FAILED": 1,
+        "SUCCESS": 2,
+    }

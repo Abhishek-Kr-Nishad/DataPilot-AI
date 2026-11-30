@@ -126,6 +126,9 @@ def test_agent_diagnoses_schema_drift_and_requires_human_approval(tmp_path: Path
     assert report.diagnosis.failure_category == "SCHEMA_DRIFT"
     assert report.diagnosis.severity == "CRITICAL"
     assert "schema_inspection" in report.sql_validation.queries
+    assert "batch_recognized_revenue" in report.sql_validation.queries
+    assert "GROUP BY currency" in report.sql_validation.queries["gold_revenue_reconciliation"]
+    assert "NOT IN ('CANCELLED', 'RETURNED')" in report.sql_validation.queries["gold_revenue_reconciliation"]
     assert report.sql_validation.read_only_verified is True
     assert report.recommendation.requires_human_approval is True
     assert report.recommendation.approval_status == "PENDING_APPROVAL"

@@ -16,7 +16,8 @@
   },
   "glue": {
     "job_name": "datapilot-ecommerce-etl",
-    "glue_version": "4.0",
+    "glue_version": "5.0",
+    "spark_version": "3.5",
     "worker_type": "G.1X",
     "number_of_workers": 2,
     "script_s3_key": "scripts/glue_etl_job.py",

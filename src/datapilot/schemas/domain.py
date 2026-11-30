@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -16,7 +16,7 @@ RiskLevel = Literal["LOW", "MEDIUM", "HIGH"]
 
 def utc_now_iso() -> str:
     """Return an ISO-8601 UTC timestamp string."""
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 class LayerMetrics(BaseModel):

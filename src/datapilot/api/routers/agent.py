@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
@@ -18,6 +18,7 @@ from datapilot.schemas.domain import (
 
 router = APIRouter(prefix="/api/v1/agent", tags=["Agentic AI"])
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+AgentSvcDep = Annotated[AgentService, Depends(get_agent_service)]
 
 
 def _validate_id(value: str, label: str) -> str:
@@ -32,8 +33,8 @@ def _validate_id(value: str, label: str) -> str:
 
 @router.post("/diagnose", response_model=AgentDiagnosisReport)
 def diagnose_pipeline_run(
+    service: AgentSvcDep,
     payload: DiagnoseRequest | None = None,
-    service: AgentService = Depends(get_agent_service),
 ) -> AgentDiagnosisReport:
     """Run the 5-tool Gemini/mock diagnostic workflow on the specified or latest run."""
     req = payload or DiagnoseRequest()
@@ -51,8 +52,8 @@ def diagnose_pipeline_run(
 
 @router.post("/recommend", response_model=RecoveryRecommendation)
 def recommend_pipeline_recovery(
+    service: AgentSvcDep,
     payload: RecommendRequest | None = None,
-    service: AgentService = Depends(get_agent_service),
 ) -> RecoveryRecommendation:
     """Generate a non-destructive recovery recommendation requiring human approval."""
     req = payload or RecommendRequest()
@@ -67,8 +68,8 @@ def recommend_pipeline_recovery(
 
 @router.get("/tools/status")
 def inspect_status_tool(
+    service: AgentSvcDep,
     run_id: str | None = None,
-    service: AgentService = Depends(get_agent_service),
 ) -> dict[str, Any]:
     """Read-only tool endpoint: inspect_pipeline_status()."""
     safe_id = _validate_id(run_id, "run_id") if run_id else None
@@ -80,8 +81,8 @@ def inspect_status_tool(
 
 @router.get("/tools/quality")
 def inspect_quality_tool(
+    service: AgentSvcDep,
     run_id: str | None = None,
-    service: AgentService = Depends(get_agent_service),
 ) -> dict[str, Any]:
     """Read-only tool endpoint: inspect_quality_report()."""
     safe_id = _validate_id(run_id, "run_id") if run_id else None
@@ -93,9 +94,9 @@ def inspect_quality_tool(
 
 @router.get("/tools/sql", response_model=SQLValidationPack)
 def generate_sql_tool(
+    service: AgentSvcDep,
     run_id: str | None = None,
     database_name: str | None = None,
-    service: AgentService = Depends(get_agent_service),
 ) -> SQLValidationPack:
     """Read-only tool endpoint: generate_sql_validation()."""
     safe_id = _validate_id(run_id, "run_id") if run_id else None
@@ -112,9 +113,9 @@ def generate_sql_tool(
 
 @router.get("/recommendations", response_model=list[RecoveryRecommendation])
 def list_recommendations(
+    service: AgentSvcDep,
     run_id: str | None = None,
     approval_status: str | None = Query(default=None, alias="status"),
-    service: AgentService = Depends(get_agent_service),
 ) -> list[RecoveryRecommendation]:
     """List recovery recommendations awaiting or completed human review."""
     safe_id = _validate_id(run_id, "run_id") if run_id else None
@@ -123,7 +124,7 @@ def list_recommendations(
 
 @router.get("/approvals/audit", response_model=list[ApprovalDecision])
 def list_approval_audit_events(
-    service: AgentService = Depends(get_agent_service),
+    service: AgentSvcDep,
 ) -> list[ApprovalDecision]:
     """Return immutable human approval audit trail events."""
     return service.list_audit_events()
@@ -133,7 +134,7 @@ def list_approval_audit_events(
 def approve_recommendation(
     recommendation_id: str,
     payload: ApprovalDecisionRequest,
-    service: AgentService = Depends(get_agent_service),
+    service: AgentSvcDep,
 ) -> RecoveryRecommendation:
     """Record explicit human approval for a pending recovery plan."""
     safe_rec_id = _validate_id(recommendation_id, "recommendation_id")
@@ -154,7 +155,7 @@ def approve_recommendation(
 def reject_recommendation(
     recommendation_id: str,
     payload: ApprovalDecisionRequest,
-    service: AgentService = Depends(get_agent_service),
+    service: AgentSvcDep,
 ) -> RecoveryRecommendation:
     """Record explicit human rejection for a pending recovery plan."""
     safe_rec_id = _validate_id(recommendation_id, "recommendation_id")

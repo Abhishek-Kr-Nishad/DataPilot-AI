@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pyarrow as pa
 from pyspark.sql import SparkSession
 
 from datapilot.core.config import AppSettings
@@ -12,7 +13,7 @@ from datapilot.core.logging import get_logger
 from datapilot.metadata.store import MetadataStore
 from datapilot.schemas.api import AnalyticsSummaryResponse
 from datapilot.schemas.domain import PipelineRunRecord
-from datapilot.services.pipeline_service import dataframe_to_json_records, read_parquet_safely
+from datapilot.services.pipeline_service import dataframe_to_json_records
 from datapilot.spark_session import spark_session_context
 
 logger = get_logger("datapilot.services.analytics")
@@ -68,62 +69,44 @@ class AnalyticsService:
         duplicate_rows = report.duplicate_rows_removed if report is not None else 0
         quality_score = report.quality_score if report is not None else 0.0
 
-        def _read_gold(key: str, table_name: str, limit: int = 100):
-            layer = target.layers.get(key)
-            if layer is None:
-                return []
-            layer_path = Path(layer.path)
-            sidecar = layer_path.parent / f"_{table_name}_summary.json"
-            if sidecar.exists():
-                rows = json.loads(sidecar.read_text(encoding="utf-8"))
-                return rows[:limit]
-            try:
-                df = read_parquet_safely(
-                    layer_path,
-                    settings=self.settings,
-                    spark=self.spark,
-                    limit=limit,
-                )
-                return dataframe_to_json_records(df)
-            except Exception:
-                return []
-
         gold_specs = [
-            ("gold_daily_revenue", "daily_revenue", 180),
-            ("gold_category_performance", "category_performance", 50),
-            ("gold_regional_sales", "regional_sales", 50),
-            ("gold_customer_ltv_summary", "customer_ltv_summary", 20),
+            ("gold_daily_revenue", "daily_revenue", 1000),
+            ("gold_category_performance", "category_performance", 500),
+            ("gold_regional_sales", "regional_sales", 500),
+            ("gold_customer_ltv_summary", "customer_ltv_summary", 200),
         ]
-        # Fast-path via JSON sidecars or PyArrow; if any table lacks a sidecar and PyArrow
-        # fails, read missing ones within a single shared SparkSession.
+        # Read separated analytics JSON sidecars under reports/analytics/<batch_id>/ first;
+        # otherwise read pure Parquet files cleanly via PyArrow or Spark (never mixing sidecars into Parquet).
         loaded_gold: dict[str, list] = {}
         missing_for_spark: list[tuple[str, Path, int]] = []
+        analytics_sidecar_dir = self.settings.local.reports_dir / "analytics" / target.batch_id
         for key, tname, lim in gold_specs:
             layer = target.layers.get(key)
             if layer is None:
                 loaded_gold[key] = []
                 continue
             lpath = Path(layer.path)
-            sidecar = lpath.parent / f"_{tname}_summary.json"
+            sidecar = analytics_sidecar_dir / f"{tname}.json"
             if sidecar.exists():
                 try:
                     loaded_gold[key] = json.loads(sidecar.read_text(encoding="utf-8"))[:lim]
                     continue
-                except Exception as exc:
+                except (OSError, ValueError, TypeError) as exc:
                     logger.warning("Failed reading Gold sidecar %s: %s", sidecar, exc)
 
-            if not lpath.exists() or (lpath.is_dir() and not any(lpath.glob("*.parquet"))):
+            parquet_files = [p for p in lpath.glob("*.parquet")] if lpath.is_dir() else []
+            if not lpath.exists() or (lpath.is_dir() and not parquet_files):
                 loaded_gold[key] = []
                 continue
 
             try:
                 import pandas as pd
 
-                df = pd.read_parquet(lpath).head(lim)
+                df = pd.read_parquet([str(p) for p in sorted(parquet_files)]).head(lim)
                 loaded_gold[key] = dataframe_to_json_records(df)
             except (OSError, ValueError):
                 missing_for_spark.append((key, lpath, lim))
-            except Exception as exc:
+            except (RuntimeError, TypeError, KeyError, ImportError, pa.ArrowException) as exc:
                 logger.warning("Unexpected error reading Gold Parquet %s: %s", lpath, exc)
                 loaded_gold[key] = []
 
@@ -137,8 +120,8 @@ class AnalyticsService:
                     for key, lpath, lim in missing_for_spark:
                         df = active_spark.read.parquet(str(lpath)).limit(lim).toPandas()
                         loaded_gold[key] = dataframe_to_json_records(df)
-            except Exception as exc:
-                logger.exception("Spark fallback failed while reading Gold analytics: %s", exc)
+            except Exception:
+                logger.exception("Spark fallback failed while reading Gold analytics")
                 for key, _, _ in missing_for_spark:
                     loaded_gold.setdefault(key, [])
 
@@ -147,11 +130,76 @@ class AnalyticsService:
         regional_sales = loaded_gold.get("gold_regional_sales", [])
         top_customers = loaded_gold.get("gold_customer_ltv_summary", [])
 
-        total_gross = round(sum(float(r.get("gross_revenue") or 0.0) for r in daily_rev), 2)
-        total_net = round(sum(float(r.get("net_revenue") or 0.0) for r in daily_rev), 2)
-        total_discounts = round(sum(float(r.get("total_discounts") or 0.0) for r in daily_rev), 2)
-        total_gold_orders = sum(int(r.get("total_orders") or 0) for r in daily_rev)
-        avg_order_value = round(total_net / total_gold_orders, 2) if total_gold_orders > 0 else 0.0
+        # Aggregate currency totals strictly per distinct currency — never combine currencies!
+        by_currency: dict[str, dict[str, float | int | str]] = {}
+        for row in daily_rev:
+            curr = str(row.get("currency") or "UNKNOWN").upper()
+            bucket = by_currency.setdefault(
+                curr,
+                {
+                    "currency": curr,
+                    "total_orders": 0,
+                    "recognized_orders": 0,
+                    "completed_orders": 0,
+                    "cancelled_or_returned_orders": 0,
+                    "total_units": 0,
+                    "gross_revenue": 0.0,
+                    "total_discounts": 0.0,
+                    "net_revenue": 0.0,
+                    "avg_order_value": 0.0,
+                },
+            )
+            bucket["total_orders"] = int(bucket["total_orders"]) + int(row.get("total_orders") or 0)
+            rec_orders = int(
+                row["recognized_orders"]
+                if "recognized_orders" in row and row["recognized_orders"] is not None
+                else (row.get("total_orders") or 0)
+            )
+            bucket["recognized_orders"] = int(bucket["recognized_orders"]) + rec_orders
+            bucket["completed_orders"] = int(bucket["completed_orders"]) + int(
+                row.get("completed_orders") or 0
+            )
+            bucket["cancelled_or_returned_orders"] = int(
+                bucket["cancelled_or_returned_orders"]
+            ) + int(row.get("cancelled_or_returned_orders") or 0)
+            bucket["total_units"] = int(bucket["total_units"]) + int(row.get("total_units") or 0)
+            bucket["gross_revenue"] = float(bucket["gross_revenue"]) + float(
+                row.get("gross_revenue") or 0.0
+            )
+            bucket["total_discounts"] = float(bucket["total_discounts"]) + float(
+                row.get("total_discounts") or 0.0
+            )
+            bucket["net_revenue"] = float(bucket["net_revenue"]) + float(
+                row.get("net_revenue") or 0.0
+            )
+
+        currency_totals: list[dict[str, object]] = []
+        for curr in sorted(by_currency):
+            bucket = by_currency[curr]
+            rec_cnt = int(bucket["recognized_orders"])
+            net_val = round(float(bucket["net_revenue"]), 2)
+            bucket["gross_revenue"] = round(float(bucket["gross_revenue"]), 2)
+            bucket["total_discounts"] = round(float(bucket["total_discounts"]), 2)
+            bucket["net_revenue"] = net_val
+            bucket["avg_order_value"] = round(net_val / rec_cnt, 2) if rec_cnt > 0 else 0.0
+            currency_totals.append(bucket)
+
+        currencies = [str(item["currency"]) for item in currency_totals]
+        multi_currency = len(currencies) > 1
+        primary_currency = currencies[0] if len(currencies) == 1 else None
+
+        if len(currency_totals) == 1:
+            single = currency_totals[0]
+            total_gross: float | None = float(single["gross_revenue"])
+            total_net: float | None = float(single["net_revenue"])
+            total_discounts: float | None = float(single["total_discounts"])
+            avg_order_value: float | None = float(single["avg_order_value"])
+        else:
+            # Never sum or average raw values across multiple currencies
+            total_gross = None
+            total_net = None
+            total_discounts = None
+            avg_order_value = None
 
         return AnalyticsSummaryResponse(
             run_id=target.run_id,
@@ -163,6 +211,10 @@ class AnalyticsService:
             rejected_records=rejected_rows,
             duplicate_records=duplicate_rows,
             data_quality_score=quality_score,
+            multi_currency=multi_currency,
+            primary_currency=primary_currency,
+            currencies=currencies,
+            currency_totals=currency_totals,
             total_gross_revenue=total_gross,
             total_net_revenue=total_net,
             total_discounts=total_discounts,

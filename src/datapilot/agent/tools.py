@@ -15,6 +15,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 from datapilot.agent.approval import ApprovalStore
@@ -114,7 +115,14 @@ class DiagnosticToolbox:
         if not q_path.exists():
             return {}
         try:
-            table = pq.read_table(q_path, columns=["_quarantine_reason"])
+            parquet_files = (
+                [str(p) for p in sorted(q_path.glob("*.parquet"))]
+                if q_path.is_dir()
+                else [str(q_path)]
+            )
+            if not parquet_files:
+                return {}
+            table = pq.read_table(parquet_files, columns=["_quarantine_reason"])
             reasons = table.column("_quarantine_reason").to_pylist()
             counts: dict[str, int] = {}
             for item in reasons:
@@ -122,7 +130,7 @@ class DiagnosticToolbox:
                 counts[key] = counts.get(key, 0) + 1
             top = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:limit]
             return dict(top)
-        except Exception as exc:
+        except (OSError, ValueError, KeyError, pa.ArrowException) as exc:
             self.logger.warning("Unable to inspect quarantine Parquet at %s: %s", q_path, exc)
             return {}
 
@@ -427,11 +435,12 @@ class DiagnosticToolbox:
         """Generate read-only Amazon Athena SQL queries tailored to the run and diagnosis."""
         status_info = self.inspect_pipeline_status(run_id=run_id)
         resolved_run_id = str(status_info.get("run_id") or (run_id or "latest"))
-        batch_id = str(status_info.get("batch_id") or resolved_run_id)
+        raw_batch_id = str(status_info.get("batch_id") or resolved_run_id)
+        batch_id = _validate_identifier(raw_batch_id, "batch_id")
         db = _validate_identifier(
             database_name or self.settings.aws.glue_database, "database_name"
         )
-        assert db is not None
+        assert batch_id is not None and db is not None
 
         diagnosis = self.identify_failure_reason(run_id=resolved_run_id)
 
@@ -472,12 +481,28 @@ class DiagnosticToolbox:
                 f"GROUP BY _quarantine_reason\n"
                 f"ORDER BY affected_rows DESC;"
             ),
+            "batch_recognized_revenue": (
+                f"SELECT currency, COUNT(*) AS recognized_orders, ROUND(SUM(net_amount), 2) AS silver_recognized_net_revenue\n"
+                f"FROM {db}.silver_orders\n"
+                f"WHERE _batch_id = '{batch_id}'\n"
+                f"  AND order_status NOT IN ('CANCELLED', 'RETURNED')\n"
+                f"GROUP BY currency\n"
+                f"ORDER BY currency;"
+            ),
             "gold_revenue_reconciliation": (
                 f"SELECT\n"
-                f"  ROUND(SUM(s.net_amount), 2) AS silver_net_revenue,\n"
-                f"  (SELECT ROUND(SUM(g.net_revenue), 2) FROM {db}.gold_daily_revenue g) AS gold_net_revenue\n"
+                f"  s.currency,\n"
+                f"  ROUND(SUM(s.net_amount), 2) AS silver_recognized_net_revenue,\n"
+                f"  ROUND(COALESCE(MAX(g.gold_net_revenue), 0.0), 2) AS gold_net_revenue\n"
                 f"FROM {db}.silver_orders s\n"
-                f"WHERE s._batch_id = '{batch_id}';"
+                f"LEFT JOIN (\n"
+                f"  SELECT currency, ROUND(SUM(net_revenue), 2) AS gold_net_revenue\n"
+                f"  FROM {db}.gold_daily_revenue\n"
+                f"  GROUP BY currency\n"
+                f") g ON s.currency = g.currency\n"
+                f"WHERE s.order_status NOT IN ('CANCELLED', 'RETURNED')\n"
+                f"GROUP BY s.currency\n"
+                f"ORDER BY s.currency;"
             ),
         }
 

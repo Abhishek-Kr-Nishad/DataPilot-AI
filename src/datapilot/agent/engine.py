@@ -60,10 +60,14 @@ class DiagnosticAgent:
         recommendation: RecoveryRecommendation,
     ) -> str:
         lines = [
-            f"Run `{diagnosis.run_id}` finished with status `{diagnosis.status_observed}` "
-            f"(mode={status_info.get('effective_mode', 'local')}).",
-            f"Diagnosis [{diagnosis.failure_category}, severity={diagnosis.severity}, "
-            f"confidence={diagnosis.confidence:.0%}]: {diagnosis.root_cause}",
+            (
+                f"Run `{diagnosis.run_id}` finished with status `{diagnosis.status_observed}` "
+                f"(mode={status_info.get('effective_mode', 'local')})."
+            ),
+            (
+                f"Diagnosis [{diagnosis.failure_category}, severity={diagnosis.severity}, "
+                f"confidence={diagnosis.confidence:.0%}]: {diagnosis.root_cause}"
+            ),
         ]
         if quality_info.get("found"):
             lines.append(f"Quality Summary: {quality_info.get('summary')}")

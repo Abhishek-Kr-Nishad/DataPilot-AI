@@ -5,9 +5,9 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import uuid
 from pathlib import Path
 from typing import Any
-import uuid
 
 import pandas as pd
 from pyspark.sql import SparkSession
@@ -39,7 +39,7 @@ def dataframe_to_json_records(df: pd.DataFrame) -> list[dict[str, Any]]:
         for key, val in raw_row.items():
             if pd.isna(val):
                 clean_row[key] = None
-            elif isinstance(val, (dt.date, dt.datetime)):
+            elif isinstance(val, dt.date | dt.datetime):
                 clean_row[key] = val.isoformat()
             else:
                 clean_row[key] = val
@@ -53,13 +53,14 @@ def read_parquet_safely(
     spark: SparkSession | None = None,
     limit: int | None = None,
 ) -> pd.DataFrame:
-    """Read Parquet directory via PyArrow/Pandas with Spark fallback for Spark 4 size stats."""
+    """Read Parquet directory via PyArrow/Pandas ignoring sidecars, with Spark fallback."""
     if not layer_path.exists():
         return pd.DataFrame()
-    if layer_path.is_dir() and not any(layer_path.glob("*.parquet")):
+    parquet_files = sorted(layer_path.glob("*.parquet")) if layer_path.is_dir() else [layer_path]
+    if not parquet_files:
         return pd.DataFrame()
     try:
-        df = pd.read_parquet(layer_path)
+        df = pd.read_parquet([str(p) for p in parquet_files])
         return df.head(limit) if limit is not None else df
     except (OSError, ValueError):
         with spark_session_context(
@@ -67,7 +68,7 @@ def read_parquet_safely(
             app_name_suffix="parquet-preview",
             existing_spark=spark,
         ) as active_spark:
-            sdf = active_spark.read.parquet(str(layer_path))
+            sdf = active_spark.read.parquet(*[str(p) for p in parquet_files])
             if limit is not None:
                 sdf = sdf.limit(limit)
             return sdf.toPandas()
@@ -142,7 +143,7 @@ class PipelineService:
             raise ValueError("Uploaded CSV must be valid UTF-8 encoded text.") from exc
 
         safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", raw_name)
-        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d_%H%M%S")
+        stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%d_%H%M%S")
         unique_name = f"{stamp}_{uuid.uuid4().hex[:8]}_{safe_name}"
         target_csv = self.settings.local.raw_dir / "uploads" / unique_name
         target_csv.parent.mkdir(parents=True, exist_ok=True)
@@ -165,30 +166,35 @@ class PipelineService:
     def list_runs(
         self,
         limit: int = 50,
+        offset: int = 0,
         status_filter: str | None = None,
     ) -> list[PipelineRunRecord]:
-        """List recent pipeline runs optionally filtered by status."""
-        runs = self.metadata_store.list_runs(limit=limit)
-        if status_filter:
-            target = status_filter.strip().upper()
-            runs = [r for r in runs if r.status == target]
-        return runs
+        """List pipeline runs filtered and paginated at the store level."""
+        return self.metadata_store.list_runs(
+            limit=limit,
+            offset=offset,
+            status_filter=status_filter,
+        )
 
     def get_run(self, run_id: str) -> PipelineRunRecord | None:
         """Fetch a single pipeline run manifest."""
         return self.metadata_store.get_run(run_id)
 
     def get_status_overview(self, run_id: str | None = None) -> PipelineStatusResponse:
-        """Return summary counts and latest/selected run status."""
-        runs = self.metadata_store.list_runs(limit=200)
-        target_run = self.metadata_store.get_run(run_id) if run_id else (runs[0] if runs else None)
+        """Return exact summary counts across all runs plus latest/selected run status."""
+        counts = self.metadata_store.count_runs_by_status()
+        if run_id:
+            target_run = self.metadata_store.get_run(run_id)
+        else:
+            latest_list = self.metadata_store.list_runs(limit=1)
+            target_run = latest_list[0] if latest_list else None
         return PipelineStatusResponse(
-            has_runs=len(runs) > 0,
+            has_runs=counts.get("total", 0) > 0,
             latest_run=target_run,
-            total_runs=len(runs),
-            success_count=sum(1 for r in runs if r.status == "SUCCESS"),
-            quality_failed_count=sum(1 for r in runs if r.status == "QUALITY_FAILED"),
-            failed_count=sum(1 for r in runs if r.status == "FAILED"),
+            total_runs=counts.get("total", 0),
+            success_count=counts.get("SUCCESS", 0),
+            quality_failed_count=counts.get("QUALITY_FAILED", 0),
+            failed_count=counts.get("FAILED", 0),
         )
 
     def get_quality_report(self, run_id: str | None = None) -> QualityReport | None:
@@ -219,9 +225,11 @@ class PipelineService:
         layer_path = Path(layer_meta.path)
         if layer_meta.layer.startswith("gold."):
             table_name = layer_meta.layer.split(".", 1)[1]
-            sidecar = layer_path.parent / f"_{table_name}_summary.json"
-            if sidecar.exists():
-                rows = json.loads(sidecar.read_text(encoding="utf-8"))[:limit]
+            separated_sidecar = (
+                self.settings.local.reports_dir / "analytics" / record.batch_id / f"{table_name}.json"
+            )
+            if separated_sidecar.exists():
+                rows = json.loads(separated_sidecar.read_text(encoding="utf-8"))[:limit]
                 cols = list(rows[0].keys()) if rows else layer_meta.columns
                 return LayerPreviewResponse(
                     run_id=run_id,

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import csv
 import random
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 
@@ -96,7 +96,7 @@ def generate_ecommerce_dataset(
         return output_path
 
     rng = random.Random(seed)
-    base_dt = datetime(2026, 1, 1, 8, 0, 0, tzinfo=timezone.utc)
+    base_dt = datetime(2026, 1, 1, 8, 0, 0, tzinfo=UTC)
     rows: list[dict[str, str]] = []
 
     for idx in range(num_rows):

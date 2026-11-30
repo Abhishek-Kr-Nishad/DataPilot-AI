@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from pyspark.sql import SparkSession
@@ -35,7 +35,7 @@ class PipelineExecutionResult:
 
 
 def _generate_run_id() -> str:
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    stamp = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
     short_hex = uuid.uuid4().hex[:6]
     return f"run_{stamp}_{short_hex}"
 
@@ -145,6 +145,7 @@ def run_pipeline(
                     gold_dir=settings.local.gold_dir,
                     batch_id=effective_batch,
                     execution_mode=settings.effective_mode,
+                    sidecar_dir=settings.local.reports_dir / "analytics" / effective_batch,
                 )
                 record.layers.update(gold_res.metrics)
                 record.status = "SUCCESS" if quality_report.overall_passed else "QUALITY_FAILED"

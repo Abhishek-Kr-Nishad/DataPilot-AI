@@ -1,8 +1,8 @@
 """Core configuration, logging, and security utilities for DataPilot AI."""
 
 from datapilot.core.config import (
-    AWSDeploymentConfig,
     AppSettings,
+    AWSDeploymentConfig,
     ConfigurationError,
     LocalExecutionConfig,
     MetadataConfig,

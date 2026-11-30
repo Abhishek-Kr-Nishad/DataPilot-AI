@@ -10,7 +10,7 @@ from datapilot.config import AWSDeploymentConfig
 
 
 def render_athena_ddl_statements(database: str, s3_base_uri: str) -> list[str]:
-    """Render parameterized Amazon Athena external table DDLs for all Medallion layers."""
+    """Render parameterized Amazon Athena external table DDLs matching Spark Parquet contracts."""
     base = s3_base_uri.rstrip("/")
     return [
         f"CREATE DATABASE IF NOT EXISTS {database};",
@@ -30,6 +30,7 @@ def render_athena_ddl_statements(database: str, s3_base_uri: str) -> list[str]:
             "  order_status string,\n"
             "  country string,\n"
             "  region string,\n"
+            "  _corrupt_record string,\n"
             "  _batch_id string,\n"
             "  _source_file string,\n"
             "  _ingested_at timestamp,\n"
@@ -72,9 +73,15 @@ def render_athena_ddl_statements(database: str, s3_base_uri: str) -> list[str]:
             "  customer_id string,\n"
             "  order_timestamp string,\n"
             "  product_id string,\n"
+            "  product_name string,\n"
+            "  category string,\n"
             "  quantity string,\n"
             "  unit_price string,\n"
+            "  discount_pct string,\n"
+            "  currency string,\n"
             "  order_status string,\n"
+            "  country string,\n"
+            "  region string,\n"
             "  _batch_id string,\n"
             "  _source_file string,\n"
             "  _ingested_at timestamp,\n"
@@ -86,8 +93,11 @@ def render_athena_ddl_statements(database: str, s3_base_uri: str) -> list[str]:
         (
             f"CREATE EXTERNAL TABLE IF NOT EXISTS {database}.gold_daily_revenue (\n"
             "  order_date date,\n"
+            "  currency string,\n"
             "  total_orders bigint,\n"
+            "  recognized_orders bigint,\n"
             "  completed_orders bigint,\n"
+            "  cancelled_or_returned_orders bigint,\n"
             "  total_units bigint,\n"
             "  gross_revenue double,\n"
             "  total_discounts double,\n"
@@ -96,6 +106,47 @@ def render_athena_ddl_statements(database: str, s3_base_uri: str) -> list[str]:
             ")\n"
             "STORED AS PARQUET\n"
             f"LOCATION '{base}/gold/daily_revenue/';"
+        ),
+        (
+            f"CREATE EXTERNAL TABLE IF NOT EXISTS {database}.gold_category_performance (\n"
+            "  category string,\n"
+            "  currency string,\n"
+            "  total_orders bigint,\n"
+            "  recognized_orders bigint,\n"
+            "  total_units bigint,\n"
+            "  gross_revenue double,\n"
+            "  net_revenue double,\n"
+            "  avg_unit_price double,\n"
+            "  return_or_cancel_count bigint\n"
+            ")\n"
+            "STORED AS PARQUET\n"
+            f"LOCATION '{base}/gold/category_performance/';"
+        ),
+        (
+            f"CREATE EXTERNAL TABLE IF NOT EXISTS {database}.gold_regional_sales (\n"
+            "  region string,\n"
+            "  country string,\n"
+            "  currency string,\n"
+            "  total_orders bigint,\n"
+            "  unique_customers bigint,\n"
+            "  net_revenue double,\n"
+            "  avg_order_value double\n"
+            ")\n"
+            "STORED AS PARQUET\n"
+            f"LOCATION '{base}/gold/regional_sales/';"
+        ),
+        (
+            f"CREATE EXTERNAL TABLE IF NOT EXISTS {database}.gold_customer_ltv_summary (\n"
+            "  customer_id string,\n"
+            "  currency string,\n"
+            "  order_count bigint,\n"
+            "  total_units bigint,\n"
+            "  lifetime_net_spend double,\n"
+            "  first_order_at timestamp,\n"
+            "  last_order_at timestamp\n"
+            ")\n"
+            "STORED AS PARQUET\n"
+            f"LOCATION '{base}/gold/customer_ltv_summary/';"
         ),
     ]
 

@@ -5,9 +5,11 @@ from __future__ import annotations
 import os
 import sys
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Iterator
 
+from py4j.protocol import Py4JError
+from pyspark.errors import PySparkException
 from pyspark.sql import SparkSession
 
 from datapilot.config import AppSettings
@@ -90,5 +92,5 @@ def spark_session_context(
             logger.info("Stopping SparkSession app=%s", spark.sparkContext.appName)
             try:
                 spark.stop()
-            except Exception as exc:
+            except (OSError, RuntimeError, Py4JError, PySparkException) as exc:
                 logger.warning("Ignoring SparkSession stop warning: %s", exc)

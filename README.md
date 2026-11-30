@@ -39,7 +39,7 @@ flowchart LR
 - **Data Engineering**: Apache Spark / PySpark, Parquet, Medallion Architecture (Bronze / Silver / Quarantine / Gold)
 - **Database**: PostgreSQL + SQLAlchemy 2.0 ORM (with automatic local SQLite fallback when `POSTGRES_DSN` is unset)
 - **Agentic AI**: Google Gemini API (`google-genai`), function tool-calling, structured outputs, offline mock mode, human approval gate
-- **AWS Cloud**: `boto3` (Amazon S3), AWS Glue 4.0 ETL script (`aws/glue_etl_job.py`), Amazon Athena SQL (`sql/athena/`)
+- **AWS Cloud**: `boto3` (Amazon S3), AWS Glue 5.0 (Apache Spark 3.5) ETL script (`aws/glue_etl_job.py`), Amazon Athena SQL (`sql/athena/`)
 - **Testing & Containers**: Pytest, FastAPI `TestClient`, `botocore.stub.Stubber`, Docker & Docker Compose
 
 ---
@@ -155,7 +155,7 @@ Open `http://127.0.0.1:5173`. Vite proxies `/health` and `/api/*` requests direc
 | `POST` | `/api/v1/pipeline/run` | Generate synthetic e-commerce batch and execute PySpark ETL |
 | `POST` | `/api/v1/pipeline/upload` | Upload raw `.csv` file and execute PySpark ETL |
 | `GET` | `/api/v1/pipeline/status` | Aggregate run counts and latest/selected run status |
-| `GET` | `/api/v1/pipeline/runs` | Execution history list (`?limit=`, `?status=`) |
+| `GET` | `/api/v1/pipeline/runs` | Execution history list (`?limit=`, `?offset=`, `?status=`) |
 | `GET` | `/api/v1/pipeline/runs/{run_id}/layers/{layer}` | Preview Bronze, Silver, Quarantine, or Gold Parquet records |
 | `GET` | `/api/v1/quality/report` | Quality score, assertion details, null rates, quarantine breakdown |
 | `GET` | `/api/v1/analytics/summary` | Aggregated Gold revenue, category, regional, and customer LTV metrics |
@@ -224,9 +224,9 @@ Local execution never claims AWS deployment (`effective_mode="local"`, `aws_sync
   - Google Gemini diagnostic agent (`mock` offline mode + mocked Gemini tests) with human-in-the-loop approval gate
   - React + Vite + Tailwind CSS + Recharts 6-page analytics & monitoring dashboard
   - GitHub Actions CI workflow (`.github/workflows/ci.yml`) running Ruff, compilation, pytest suites, and Vite build
-  - AWS S3 `boto3` storage backend, AWS Glue ETL script, Amazon Athena DDLs, and Docker Compose stack
+  - AWS S3 `boto3` storage backend, AWS Glue 5.0 (Spark 3.5) ETL script, Amazon Athena DDLs (canonical `bronze/<batch_id>/`, `silver/<batch_id>/`, `quarantine/<batch_id>/`, `gold/<table_name>/<batch_id>/`), and Docker Compose stack
 - **Pending Live Cloud & Runtime Verification**:
-  - Live AWS cloud validation (S3/Glue 4.0 vs Spark 3.3 compatibility/Athena execution) against an AWS account
+  - Live AWS cloud validation (S3/Glue 5.0/Athena execution) against an AWS account (`BOTO3`/Glue local tests use stubs and local Spark)
   - Live Google Gemini API key verification (`GEMINI_API_KEY` currently unset; local tests use deterministic mock/fake client)
   - PostgreSQL server & `docker compose up` runtime container verification (tested locally with SQLite; Compose config validated statically)
   - Streaming ingestion support via Kafka / Spark Structured Streaming into Bronze

@@ -8,7 +8,7 @@ from typing import Any
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError, NoCredentialsError
 
-from datapilot.config import AWSDeploymentConfig, AppSettings
+from datapilot.config import AppSettings, AWSDeploymentConfig
 from datapilot.logging_utils import get_logger
 from datapilot.metadata.models import PipelineRunRecord
 from datapilot.storage.base import StorageBackend
@@ -18,6 +18,18 @@ logger = get_logger("datapilot.storage.s3")
 
 class AWSIntegrationError(RuntimeError):
     """Raised when an AWS S3/Glue operation cannot run due to config or API failure."""
+
+
+_SKIP_ARTIFACT_NAMES = {"_SUCCESS", ".DS_Store", "Thumbs.db"}
+
+
+def _should_skip_spark_artifact(path: Path) -> bool:
+    name = path.name
+    return (
+        name in _SKIP_ARTIFACT_NAMES
+        or name.startswith((".", "_committed_", "_started_"))
+        or name.endswith((".crc", ".json"))
+    )
 
 
 class S3StorageBackend(StorageBackend):
@@ -49,7 +61,7 @@ class S3StorageBackend(StorageBackend):
             self.client = session.client("s3")
 
     @classmethod
-    def from_aws_config(cls, config: AWSDeploymentConfig) -> "S3StorageBackend":
+    def from_aws_config(cls, config: AWSDeploymentConfig) -> S3StorageBackend:
         """Construct S3StorageBackend from AWSDeploymentConfig."""
         if not config.is_bucket_configured():
             raise AWSIntegrationError(
@@ -101,7 +113,7 @@ class S3StorageBackend(StorageBackend):
         uris: list[str] = []
         clean_prefix = remote_prefix.strip("/").replace("\\", "/")
         for file_path in sorted(local_dir.rglob("*")):
-            if file_path.is_file():
+            if file_path.is_file() and not _should_skip_spark_artifact(file_path):
                 rel = file_path.relative_to(local_dir).as_posix()
                 sub_key = f"{clean_prefix}/{rel}" if clean_prefix else rel
                 uris.append(self.upload_file(file_path, sub_key))

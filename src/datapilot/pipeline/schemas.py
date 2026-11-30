@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from pyspark.sql import DataFrame
 from pyspark.sql.types import (
     DateType,
     DoubleType,
@@ -17,6 +18,26 @@ from pyspark.sql.types import (
 from datapilot.data_generator import EXPECTED_RAW_COLUMNS
 
 RAW_REQUIRED_COLUMNS: list[str] = list(EXPECTED_RAW_COLUMNS)
+
+QUARANTINE_COLUMNS: list[str] = [
+    "order_id",
+    "customer_id",
+    "order_timestamp",
+    "product_id",
+    "product_name",
+    "category",
+    "quantity",
+    "unit_price",
+    "discount_pct",
+    "currency",
+    "order_status",
+    "country",
+    "region",
+    "_batch_id",
+    "_source_file",
+    "_ingested_at",
+    "_quarantine_reason",
+]
 
 CRITICAL_NOT_NULL_COLUMNS: list[str] = [
     "order_id",
@@ -88,7 +109,13 @@ class SchemaDriftError(ValueError):
 
 def validate_raw_columns(observed_columns: list[str]) -> SchemaValidationResult:
     """Validate observed CSV/Bronze columns against EXPECTED_RAW_COLUMNS."""
-    audit_cols = {"_batch_id", "_source_file", "_ingested_at", "_execution_mode"}
+    audit_cols = {
+        "_batch_id",
+        "_source_file",
+        "_ingested_at",
+        "_execution_mode",
+        "_corrupt_record",
+    }
     business_cols = [c for c in observed_columns if c not in audit_cols]
     observed_set = set(business_cols)
     expected_set = set(RAW_REQUIRED_COLUMNS)
@@ -101,3 +128,13 @@ def validate_raw_columns(observed_columns: list[str]) -> SchemaValidationResult:
         unexpected_columns=unexpected,
         observed_columns=business_cols,
     )
+
+
+def validate_silver_schema(silver_df: DataFrame) -> None:
+    """Validate column names, ordering, and Spark data types against SILVER_SCHEMA."""
+    actual = [(field.name, field.dataType.simpleString()) for field in silver_df.schema.fields]
+    expected = [(field.name, field.dataType.simpleString()) for field in SILVER_SCHEMA.fields]
+    if actual != expected:
+        raise ValueError(
+            f"Silver DataFrame schema mismatch: expected={expected}, actual={actual}"
+        )

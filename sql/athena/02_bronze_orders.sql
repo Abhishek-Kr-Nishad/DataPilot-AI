@@ -15,6 +15,7 @@ CREATE EXTERNAL TABLE IF NOT EXISTS datapilot_ecommerce_db.bronze_orders (
   order_status string,
   country string,
   region string,
+  _corrupt_record string,
   _batch_id string,
   _source_file string,
   _ingested_at timestamp,

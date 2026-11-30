@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-import pytest
 from pyspark.sql import SparkSession
 
 from datapilot.api.main import create_app
@@ -79,7 +79,10 @@ def test_health_openapi_and_aws_endpoints(tmp_path: Path) -> None:
     athena = client.get("/api/v1/aws/athena-sql")
     assert athena.status_code == 200
     assert len(athena.json()["scripts"]) == 5
-    assert len(athena.json()["ddl_statements"]) == 5
+    assert len(athena.json()["ddl_statements"]) == 8
+    ddl_blob = "\n".join(athena.json()["ddl_statements"])
+    assert "gold_customer_ltv_summary" in ddl_blob
+    assert "recognized_orders" in ddl_blob
 
 
 def test_agent_recommend_and_approval_endpoints_without_spark(tmp_path: Path) -> None:
@@ -261,9 +264,34 @@ def test_api_end_to_end_pipeline_and_analytics_summary(
     assert s_data["has_data"] is True
     assert s_data["total_records_processed"] == 60
     assert s_data["valid_records"] == 60
-    assert s_data["total_net_revenue"] > 0
+    # Synthetic clean dataset spans multiple currencies; scalar revenue must stay None rather than adding them
+    assert s_data["multi_currency"] is True
+    assert s_data["total_net_revenue"] is None
+    assert len(s_data["currencies"]) >= 2
+    assert len(s_data["currency_totals"]) >= 2
     assert len(s_data["daily_revenue"]) >= 1
     assert len(s_data["category_performance"]) >= 1
+
+    # Single-currency upload excludes CANCELLED/RETURNED and reports exact single-currency scalar total
+    from datapilot.data_generator import EXPECTED_RAW_COLUMNS
+
+    usd_csv = (
+        ",".join(EXPECTED_RAW_COLUMNS)
+        + "\n"
+        + "ORD-S1,CUST-1,2026-01-01 10:00:00,PROD-1,Headphones,Electronics,2,50.00,0,USD,CARD,COMPLETED,US,US-East\n"
+        + "ORD-S2,CUST-2,2026-01-01 11:00:00,PROD-1,Headphones,Electronics,1,300.00,0,USD,CARD,CANCELLED,US,US-East\n"
+    ).encode("utf-8")
+    usd_resp = client.post(
+        "/api/v1/pipeline/upload",
+        files={"file": ("usd_only.csv", usd_csv, "text/csv")},
+        data={"fail_on_quality_error": "true"},
+    )
+    assert usd_resp.status_code == 201
+    usd_run_id = usd_resp.json()["run_record"]["run_id"]
+    usd_summary = client.get(f"/api/v1/analytics/summary?run_id={usd_run_id}").json()
+    assert usd_summary["multi_currency"] is False
+    assert usd_summary["primary_currency"] == "USD"
+    assert usd_summary["total_net_revenue"] == 100.0
 
     preview = client.get(f"/api/v1/pipeline/runs/{run_id}/layers/gold_daily_revenue?limit=10")
     assert preview.status_code == 200
@@ -375,3 +403,53 @@ def test_api_security_auth_cors_upload_limit_and_error_masking(
     auth_settings.require_auth = True
     fail_closed_client = TestClient(create_app(settings=auth_settings))
     assert fail_closed_client.get("/api/v1/pipeline/runs").status_code == 503
+
+
+def test_api_run_filtering_pagination_and_exact_status_counts_beyond_200(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    store = client.app.state.container.metadata_store
+
+    # Seed 205 runs chronologically: oldest 5 are FAILED / QUALITY_FAILED, newest 200 are SUCCESS
+    for idx in range(205):
+        if idx < 2:
+            run_status = "FAILED"
+        elif idx < 5:
+            run_status = "QUALITY_FAILED"
+        else:
+            run_status = "SUCCESS"
+        store.save_run(
+            PipelineRunRecord(
+                run_id=f"run_{idx:04d}",
+                batch_id=f"batch_{idx:04d}",
+                started_at=f"2026-01-{(idx // 24) + 1:02d}T{idx % 24:02d}:00:00Z",
+                status=run_status,
+                requested_mode="local",
+                effective_mode="local",
+                source_file="orders.csv",
+            )
+        )
+
+    # Overview counts must evaluate ALL 205 runs, not stop at 200
+    overview = client.get("/api/v1/pipeline/status")
+    assert overview.status_code == 200
+    ov = overview.json()
+    assert ov["total_runs"] == 205
+    assert ov["success_count"] == 200
+    assert ov["quality_failed_count"] == 3
+    assert ov["failed_count"] == 2
+
+    # Filtering by status=FAILED must find the oldest 2 failed runs past the newest 200 SUCCESS runs
+    failed_runs = client.get("/api/v1/pipeline/runs?status=FAILED&limit=5")
+    assert failed_runs.status_code == 200
+    assert [r["run_id"] for r in failed_runs.json()] == ["run_0001", "run_0000"]
+
+    # Offset + limit pagination over QUALITY_FAILED runs
+    page1 = client.get("/api/v1/pipeline/runs?status=QUALITY_FAILED&limit=2&offset=0").json()
+    page2 = client.get("/api/v1/pipeline/runs?status=QUALITY_FAILED&limit=2&offset=2").json()
+    assert [r["run_id"] for r in page1] == ["run_0004", "run_0003"]
+    assert [r["run_id"] for r in page2] == ["run_0002"]
+
+    # Empty match must return [] cleanly (never fall back to other runs)
+    empty = client.get("/api/v1/pipeline/runs?status=RUNNING")
+    assert empty.status_code == 200
+    assert empty.json() == []

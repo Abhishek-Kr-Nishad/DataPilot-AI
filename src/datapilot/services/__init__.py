@@ -6,8 +6,8 @@ from datapilot.services.aws_service import AWSService
 from datapilot.services.pipeline_service import PipelineService
 
 __all__ = [
+    "AWSService",
     "AgentService",
     "AnalyticsService",
-    "AWSService",
     "PipelineService",
 ]

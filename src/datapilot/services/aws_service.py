@@ -6,7 +6,7 @@ import importlib.util
 
 from datapilot.core.config import AppSettings
 from datapilot.metadata.store import MetadataStore
-from datapilot.schemas.api import AWSSyncResponse, AthenaSQLResponse
+from datapilot.schemas.api import AthenaSQLResponse, AWSSyncResponse
 from datapilot.storage.s3_storage import AWSIntegrationError, sync_run_artifacts_to_s3
 
 

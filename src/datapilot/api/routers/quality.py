@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -11,12 +12,13 @@ from datapilot.schemas.domain import QualityReport
 
 router = APIRouter(prefix="/api/v1/quality", tags=["Data Quality"])
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+PipelineSvcDep = Annotated[PipelineService, Depends(get_pipeline_service)]
 
 
 @router.get("/report", response_model=QualityReport)
 def get_quality_report(
+    service: PipelineSvcDep,
     run_id: str | None = None,
-    service: PipelineService = Depends(get_pipeline_service),
 ) -> QualityReport:
     """Retrieve the data quality report for run_id or the latest evaluated run."""
     if run_id is not None:

@@ -7,7 +7,7 @@ import tempfile
 from abc import ABC, abstractmethod
 from pathlib import Path
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 
 from datapilot.core.config import AppSettings
 from datapilot.core.logging import get_logger
@@ -30,8 +30,17 @@ class MetadataStore(ABC):
         """Fetch a single pipeline run manifest by run_id."""
 
     @abstractmethod
-    def list_runs(self, limit: int = 50) -> list[PipelineRunRecord]:
-        """Return pipeline runs sorted newest-first."""
+    def list_runs(
+        self,
+        limit: int = 50,
+        offset: int = 0,
+        status_filter: str | None = None,
+    ) -> list[PipelineRunRecord]:
+        """Return pipeline runs sorted newest-first with filtering and pagination."""
+
+    @abstractmethod
+    def count_runs_by_status(self) -> dict[str, int]:
+        """Return exact pipeline run counts grouped by status plus 'total'."""
 
     @abstractmethod
     def save_quality_report(self, report: QualityReport) -> str:
@@ -76,15 +85,37 @@ class LocalMetadataStore(MetadataStore):
             return None
         return PipelineRunRecord.model_validate_json(path.read_text(encoding="utf-8"))
 
-    def list_runs(self, limit: int = 50) -> list[PipelineRunRecord]:
+    def list_runs(
+        self,
+        limit: int = 50,
+        offset: int = 0,
+        status_filter: str | None = None,
+    ) -> list[PipelineRunRecord]:
+        normalized = status_filter.strip().upper() if status_filter and status_filter.strip() else None
+        if normalized == "ALL":
+            normalized = None
         records: list[PipelineRunRecord] = []
         for path in self.runs_dir.glob("*.json"):
             try:
-                records.append(PipelineRunRecord.model_validate_json(path.read_text(encoding="utf-8")))
-            except Exception as exc:
+                rec = PipelineRunRecord.model_validate_json(path.read_text(encoding="utf-8"))
+                if normalized is None or rec.status == normalized:
+                    records.append(rec)
+            except (OSError, ValueError) as exc:
                 logger.warning("Skipping unreadable run manifest %s: %s", path.name, exc)
-        records.sort(key=lambda r: r.started_at, reverse=True)
-        return records[:limit]
+        records.sort(key=lambda r: (r.started_at, r.run_id), reverse=True)
+        return records[offset : offset + limit]
+
+    def count_runs_by_status(self) -> dict[str, int]:
+        counts: dict[str, int] = {"total": 0}
+        for path in self.runs_dir.glob("*.json"):
+            try:
+                rec = PipelineRunRecord.model_validate_json(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                logger.warning("Skipping unreadable run manifest %s: %s", path.name, exc)
+                continue
+            counts["total"] += 1
+            counts[rec.status] = counts.get(rec.status, 0) + 1
+        return counts
 
     def save_quality_report(self, report: QualityReport) -> str:
         path = self.quality_dir / f"{report.run_id}.json"
@@ -147,37 +178,67 @@ class SQLAlchemyMetadataStore(MetadataStore):
             if row is not None:
                 try:
                     return PipelineRunRecord.model_validate_json(row.payload_json)
-                except Exception as exc:
+                except ValueError as exc:
                     logger.warning("Corrupted DB run manifest %s: %s", run_id, exc)
                     return None
         if self.json_mirror is not None:
             try:
                 return self.json_mirror.get_run(run_id)
-            except Exception as exc:
+            except (OSError, ValueError) as exc:
                 logger.warning("Corrupted JSON run manifest %s: %s", run_id, exc)
         return None
 
-    def list_runs(self, limit: int = 50) -> list[PipelineRunRecord]:
+    def list_runs(
+        self,
+        limit: int = 50,
+        offset: int = 0,
+        status_filter: str | None = None,
+    ) -> list[PipelineRunRecord]:
+        normalized = status_filter.strip().upper() if status_filter and status_filter.strip() else None
+        if normalized == "ALL":
+            normalized = None
         with self.db.session_scope() as session:
-            stmt = (
-                select(PipelineRunORM)
-                .order_by(desc(PipelineRunORM.started_at))
-                .limit(limit)
-            )
-            rows = session.scalars(stmt).all()
-            if rows:
+            total_in_db = session.scalar(select(func.count()).select_from(PipelineRunORM)) or 0
+            if total_in_db > 0:
+                stmt = select(PipelineRunORM)
+                if normalized is not None:
+                    stmt = stmt.where(PipelineRunORM.status == normalized)
+                stmt = (
+                    stmt.order_by(desc(PipelineRunORM.started_at), desc(PipelineRunORM.run_id))
+                    .offset(offset)
+                    .limit(limit)
+                )
+                rows = session.scalars(stmt).all()
                 results: list[PipelineRunRecord] = []
                 for row in rows:
                     try:
                         results.append(PipelineRunRecord.model_validate_json(row.payload_json))
-                    except Exception as exc:
+                    except ValueError as exc:
                         logger.warning(
                             "Skipping invalid DB run manifest %s: %s", row.run_id, exc
                         )
                 return results
         if self.json_mirror is not None:
-            return self.json_mirror.list_runs(limit=limit)
+            return self.json_mirror.list_runs(
+                limit=limit, offset=offset, status_filter=status_filter
+            )
         return []
+
+    def count_runs_by_status(self) -> dict[str, int]:
+        with self.db.session_scope() as session:
+            rows = session.execute(
+                select(PipelineRunORM.status, func.count()).group_by(PipelineRunORM.status)
+            ).all()
+            if rows:
+                counts: dict[str, int] = {"total": 0}
+                for status_val, cnt in rows:
+                    count_int = int(cnt or 0)
+                    counts[str(status_val)] = count_int
+                    counts["total"] += count_int
+                return counts
+        if self.json_mirror is not None:
+            return self.json_mirror.count_runs_by_status()
+        return {"total": 0}
 
     def save_quality_report(self, report: QualityReport) -> str:
         payload = report.model_dump_json()

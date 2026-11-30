@@ -21,3 +21,26 @@ filterwarnings = [
 line-length = 100
 target-version = "py311"
 src = ["src", "tests", "aws", "scripts"]
+
+[tool.ruff.lint]
+select = [
+    "E4",
+    "E7",
+    "E9",
+    "F",
+    "I",
+    "UP",
+    "B",
+    "BLE",
+    "ISC",
+    "PIE",
+    "SIM",
+    "FLY",
+    "TRY4",
+    "RUF",
+    "ASYNC",
+    "YTT",
+    "S102",
+    "S110",
+    "S112",
+]

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass
 from pathlib import Path
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
+from pyspark.sql.types import StringType, StructField, StructType
 
 from datapilot.logging_utils import get_logger
 from datapilot.metadata.models import ExecutionMode, LayerMetrics
@@ -24,6 +26,12 @@ class BronzeResult:
     row_count: int
 
 
+def _read_csv_header(raw_csv_path: Path) -> list[str]:
+    with raw_csv_path.open("r", encoding="utf-8-sig", newline="") as handle:
+        reader = csv.reader(handle)
+        return next(reader, [])
+
+
 def ingest_to_bronze(
     spark: SparkSession,
     raw_csv_path: Path,
@@ -31,7 +39,7 @@ def ingest_to_bronze(
     batch_id: str,
     execution_mode: ExecutionMode = "local",
 ) -> BronzeResult:
-    """Ingest a raw CSV file into Bronze Parquet without lossy type coercion.
+    """Ingest a raw CSV file into Bronze Parquet preserving raw strings and corrupt lines.
 
     Args:
         spark: Active SparkSession.
@@ -47,15 +55,22 @@ def ingest_to_bronze(
         raise FileNotFoundError(f"Raw input CSV not found: {raw_csv_path}")
 
     logger.info("Reading raw CSV for Bronze ingestion: %s", raw_csv_path)
-    raw_df = (
+    header_cols = [col.strip() for col in _read_csv_header(raw_csv_path) if col is not None]
+    reader = (
         spark.read.option("header", "true")
-        .option("inferSchema", "false")
         .option("mode", "PERMISSIVE")
         .option("escape", '"')
-        .csv(str(raw_csv_path))
+        .option("columnNameOfCorruptRecord", "_corrupt_record")
     )
+    if header_cols:
+        fields = [StructField(col_name, StringType(), True) for col_name in header_cols]
+        if "_corrupt_record" not in header_cols:
+            fields.append(StructField("_corrupt_record", StringType(), True))
+        raw_df = reader.schema(StructType(fields)).csv(str(raw_csv_path))
+    else:
+        raw_df = reader.option("inferSchema", "false").csv(str(raw_csv_path))
 
-    raw_columns = list(raw_df.columns)
+    raw_columns = [c for c in raw_df.columns if c != "_corrupt_record"]
     bronze_df = (
         raw_df.withColumn("_batch_id", F.lit(batch_id))
         .withColumn("_source_file", F.lit(raw_csv_path.name))

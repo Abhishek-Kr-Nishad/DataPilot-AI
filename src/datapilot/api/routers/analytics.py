@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
@@ -11,12 +12,13 @@ from datapilot.schemas.api import AnalyticsSummaryResponse
 
 router = APIRouter(prefix="/api/v1/analytics", tags=["Analytics"])
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
+AnalyticsSvcDep = Annotated[AnalyticsService, Depends(get_analytics_service)]
 
 
 @router.get("/summary", response_model=AnalyticsSummaryResponse)
 def get_analytics_summary(
+    service: AnalyticsSvcDep,
     run_id: str | None = None,
-    service: AnalyticsService = Depends(get_analytics_service),
 ) -> AnalyticsSummaryResponse:
     """Return aggregated Gold revenue, category, regional, and quality KPIs."""
     if run_id is not None:

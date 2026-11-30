@@ -81,10 +81,14 @@ class AnalyticsSummaryResponse(BaseModel):
     rejected_records: int = 0
     duplicate_records: int = 0
     data_quality_score: float = 0.0
-    total_gross_revenue: float = 0.0
-    total_net_revenue: float = 0.0
-    total_discounts: float = 0.0
-    avg_order_value: float = 0.0
+    multi_currency: bool = False
+    primary_currency: str | None = None
+    currencies: list[str] = Field(default_factory=list)
+    currency_totals: list[dict[str, Any]] = Field(default_factory=list)
+    total_gross_revenue: float | None = None
+    total_net_revenue: float | None = None
+    total_discounts: float | None = None
+    avg_order_value: float | None = None
     daily_revenue: list[dict[str, Any]] = Field(default_factory=list)
     category_performance: list[dict[str, Any]] = Field(default_factory=list)
     regional_sales: list[dict[str, Any]] = Field(default_factory=list)
