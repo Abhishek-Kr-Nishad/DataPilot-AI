@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -261,3 +262,39 @@ def test_agent_gemini_mode_with_mocked_client_and_missing_key_guard(
     assert "Mocked Gemini Summary" in report.narrative_summary
     assert len(captured_calls) == 1
     assert len(captured_calls[0]["tools"]) == 5
+
+
+def test_approval_store_concurrent_decision_is_atomic_and_run_filter_is_exact(
+    tmp_path: Path,
+) -> None:
+    settings = load_settings(project_root=tmp_path)
+    settings.ensure_directories()
+    db_mgr = DatabaseManager(f"sqlite:///{(tmp_path / 'conc_appr.db').as_posix()}")
+    store = SQLAlchemyMetadataStore(db_mgr, reports_dir=settings.local.reports_dir)
+    approval_store = ApprovalStore(settings.local.approvals_dir, db_manager=db_mgr)
+
+    _seed_run_and_report(
+        store,
+        run_id="run_conc_1",
+        status="QUALITY_FAILED",
+        overall_passed=False,
+        error_type="DataQualityGateError",
+    )
+    rec = DiagnosticToolbox(settings, store, approval_store).recommend_recovery("run_conc_1")
+    assert approval_store.list_recommendations(run_id="nonexistent_run") == []
+
+    def _try_decide(action: str) -> str:
+        try:
+            approval_store.record_decision(
+                rec.recommendation_id, action, reviewer=f"rev_{action}", notes="audit"
+            )
+            return f"OK:{action}"
+        except ValueError:
+            return f"CONFLICT:{action}"
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = sorted(pool.map(_try_decide, ["APPROVED", "REJECTED"]))
+
+    assert sum(1 for item in outcomes if item.startswith("OK:")) == 1
+    assert sum(1 for item in outcomes if item.startswith("CONFLICT:")) == 1
+    assert len(approval_store.list_audit_events()) == 1

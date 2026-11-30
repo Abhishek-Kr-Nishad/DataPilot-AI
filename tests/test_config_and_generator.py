@@ -8,7 +8,7 @@ import pytest
 from pydantic import SecretStr
 
 from datapilot.core.config import ConfigurationError, load_settings
-from datapilot.core.logging import get_logger, redact_secrets
+from datapilot.core.logging import close_logger_handlers, get_logger, redact_secrets
 from datapilot.data_generator import EXPECTED_RAW_COLUMNS, generate_ecommerce_dataset
 from datapilot.database.session import DatabaseManager
 from datapilot.metadata.store import LocalMetadataStore, SQLAlchemyMetadataStore
@@ -193,3 +193,21 @@ def test_sqlalchemy_and_local_metadata_store_and_storage(tmp_path: Path) -> None
         "QUALITY_FAILED": 1,
         "SUCCESS": 2,
     }
+
+
+def test_close_logger_handlers_detaches_and_closes_per_run_logs(tmp_path: Path) -> None:
+    log_a = tmp_path / "run_a.log"
+    log_b = tmp_path / "run_b.log"
+    logger_a = get_logger("datapilot.pipeline.run_a", log_file=log_a)
+    logger_a.info("message for run a")
+    close_logger_handlers("datapilot.pipeline.run_a")
+    assert logger_a.handlers == []
+
+    logger_b = get_logger("datapilot.pipeline.run_b", log_file=log_b)
+    logger_b.info("message for run b")
+    close_logger_handlers("datapilot.pipeline.run_b")
+    assert logger_b.handlers == []
+
+    assert "message for run a" in log_a.read_text(encoding="utf-8")
+    assert "message for run b" not in log_a.read_text(encoding="utf-8")
+    assert "message for run b" in log_b.read_text(encoding="utf-8")

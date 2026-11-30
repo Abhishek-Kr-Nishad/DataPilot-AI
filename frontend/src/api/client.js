@@ -10,6 +10,27 @@ function getApiKey() {
   }
 }
 
+export function getStoredApiKey() {
+  try {
+    return (window?.localStorage?.getItem("datapilot_api_key") || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+export function setStoredApiKey(key) {
+  try {
+    const cleaned = (key || "").trim();
+    if (cleaned) {
+      window?.localStorage?.setItem("datapilot_api_key", cleaned);
+    } else {
+      window?.localStorage?.removeItem("datapilot_api_key");
+    }
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
 async function request(path, options = {}) {
   const apiKey = getApiKey();
   let res;

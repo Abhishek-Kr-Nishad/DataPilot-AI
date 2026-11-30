@@ -5,11 +5,12 @@ import {
   Bot,
   Database,
   History,
+  KeyRound,
   RefreshCw,
   ShieldCheck,
   Workflow
 } from "lucide-react";
-import { api } from "./api/client";
+import { api, getStoredApiKey, setStoredApiKey } from "./api/client";
 import { StatusBadge } from "./components/StatusBadge";
 import { AgentAssistantPage } from "./pages/AgentAssistantPage";
 import { AnalyticsPage } from "./pages/AnalyticsPage";
@@ -33,20 +34,40 @@ export default function App() {
   const [health, setHealth] = useState(null);
   const [runs, setRuns] = useState([]);
   const [headerError, setHeaderError] = useState("");
+  const [apiKeyDraft, setApiKeyDraft] = useState(() => getStoredApiKey());
   const [refreshToken, setRefreshToken] = useState(0);
 
   const loadHeader = async () => {
     setHeaderError("");
-    try {
-      const [h, rList] = await Promise.all([api.getHealth(), api.listRuns(30)]);
-      setHealth(h);
-      setRuns(rList || []);
-      if (!selectedRunId && rList && rList.length > 0) {
+    const [healthRes, runsRes] = await Promise.allSettled([api.getHealth(), api.listRuns(30)]);
+    if (healthRes.status === "fulfilled") {
+      setHealth(healthRes.value);
+    } else {
+      setHeaderError(healthRes.reason?.message || "Backend API unreachable");
+      return;
+    }
+    if (runsRes.status === "fulfilled") {
+      const rList = runsRes.value || [];
+      setRuns(rList);
+      if (!selectedRunId && rList.length > 0) {
         setSelectedRunId(rList[0].run_id);
       }
-    } catch (err) {
-      setHeaderError(err?.message || "Backend API unreachable");
+    } else {
+      setRuns([]);
+      setHeaderError(runsRes.reason?.message || "Failed loading run list");
     }
+  };
+
+  const applyApiKey = (e) => {
+    e.preventDefault();
+    setStoredApiKey(apiKeyDraft);
+    setRefreshToken((n) => n + 1);
+  };
+
+  const clearApiKey = () => {
+    setApiKeyDraft("");
+    setStoredApiKey("");
+    setRefreshToken((n) => n + 1);
   };
 
   useEffect(() => {
@@ -112,6 +133,37 @@ export default function App() {
           >
             <RefreshCw className="h-3.5 w-3.5" /> Refresh API Data
           </button>
+
+          {health?.auth_enabled && (
+            <form onSubmit={applyApiKey} className="space-y-1.5 rounded-lg border border-slate-800 bg-slate-950/70 p-2">
+              <label className="flex items-center gap-1 text-[11px] font-medium text-slate-300">
+                <KeyRound className="h-3 w-3 text-amber-400" />
+                API Key Required
+              </label>
+              <input
+                type="password"
+                value={apiKeyDraft}
+                onChange={(e) => setApiKeyDraft(e.target.value)}
+                placeholder="Enter X-API-Key..."
+                className="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-100"
+              />
+              <div className="flex gap-1.5">
+                <button
+                  type="submit"
+                  className="flex-1 rounded bg-sky-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-sky-500"
+                >
+                  Apply Key
+                </button>
+                <button
+                  type="button"
+                  onClick={clearApiKey}
+                  className="rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300 hover:bg-slate-800"
+                >
+                  Clear
+                </button>
+              </div>
+            </form>
+          )}
 
           {headerError && (
             <div className="rounded-lg border border-rose-500/40 bg-rose-950/40 p-2 text-[11px] text-rose-200">

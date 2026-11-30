@@ -35,24 +35,25 @@ export function OverviewPage({
     setLoading(true);
     setError("");
     try {
-      const [st, sum, rList] = await Promise.all([
+      const [st, rList] = await Promise.all([
         api.getPipelineStatus(selectedRunId),
-        api.getAnalyticsSummary(selectedRunId),
         api.listRuns(8)
       ]);
       setStatusData(st);
-      setSummary(sum);
       setRuns(rList || []);
 
-      const targetRunId = selectedRunId || st?.latest_run?.run_id;
+      const targetRunId = selectedRunId || st?.latest_run?.run_id || "";
       if (targetRunId) {
-        try {
-          const recs = await api.listRecommendations(targetRunId);
-          setLatestRec(recs && recs.length > 0 ? recs[0] : null);
-        } catch {
-          setLatestRec(null);
-        }
+        const [sumRes, recRes] = await Promise.allSettled([
+          api.getAnalyticsSummary(targetRunId),
+          api.listRecommendations(targetRunId)
+        ]);
+        setSummary(sumRes.status === "fulfilled" ? sumRes.value : null);
+        setLatestRec(
+          recRes.status === "fulfilled" && recRes.value?.length > 0 ? recRes.value[0] : null
+        );
       } else {
+        setSummary(null);
         setLatestRec(null);
       }
       setLatestDiag(null);

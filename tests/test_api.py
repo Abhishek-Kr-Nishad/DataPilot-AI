@@ -453,3 +453,26 @@ def test_api_run_filtering_pagination_and_exact_status_counts_beyond_200(tmp_pat
     empty = client.get("/api/v1/pipeline/runs?status=RUNNING")
     assert empty.status_code == 200
     assert empty.json() == []
+
+    # Explicit analytics summary for a QUALITY_FAILED run must match that run's quality report
+    store.save_quality_report(
+        QualityReport(
+            run_id="run_0004",
+            dataset_name="failed.csv",
+            overall_passed=False,
+            quality_score=41.5,
+            total_bronze_rows=50,
+            valid_silver_rows=10,
+            quarantined_rows=35,
+            duplicate_rows_removed=5,
+            schema_valid=True,
+            summary="Blocked",
+        )
+    )
+    failed_sum = client.get("/api/v1/analytics/summary?run_id=run_0004")
+    assert failed_sum.status_code == 200
+    fjson = failed_sum.json()
+    assert fjson["run_id"] == "run_0004"
+    assert fjson["has_data"] is False
+    assert fjson["total_records_processed"] == 50
+    assert fjson["data_quality_score"] == 41.5

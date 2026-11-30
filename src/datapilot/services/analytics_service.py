@@ -78,7 +78,7 @@ class AnalyticsService:
         # Read separated analytics JSON sidecars under reports/analytics/<batch_id>/ first;
         # otherwise read pure Parquet files cleanly via PyArrow or Spark (never mixing sidecars into Parquet).
         loaded_gold: dict[str, list] = {}
-        missing_for_spark: list[tuple[str, Path, int]] = []
+        missing_for_spark: list[tuple[str, list[Path], int]] = []
         analytics_sidecar_dir = self.settings.local.reports_dir / "analytics" / target.batch_id
         for key, tname, lim in gold_specs:
             layer = target.layers.get(key)
@@ -94,18 +94,18 @@ class AnalyticsService:
                 except (OSError, ValueError, TypeError) as exc:
                     logger.warning("Failed reading Gold sidecar %s: %s", sidecar, exc)
 
-            parquet_files = [p for p in lpath.glob("*.parquet")] if lpath.is_dir() else []
-            if not lpath.exists() or (lpath.is_dir() and not parquet_files):
+            parquet_files = sorted(lpath.glob("*.parquet")) if lpath.is_dir() else [lpath]
+            if not lpath.exists() or not parquet_files:
                 loaded_gold[key] = []
                 continue
 
             try:
                 import pandas as pd
 
-                df = pd.read_parquet([str(p) for p in sorted(parquet_files)]).head(lim)
+                df = pd.read_parquet([str(p) for p in parquet_files]).head(lim)
                 loaded_gold[key] = dataframe_to_json_records(df)
             except (OSError, ValueError):
-                missing_for_spark.append((key, lpath, lim))
+                missing_for_spark.append((key, parquet_files, lim))
             except (RuntimeError, TypeError, KeyError, ImportError, pa.ArrowException) as exc:
                 logger.warning("Unexpected error reading Gold Parquet %s: %s", lpath, exc)
                 loaded_gold[key] = []
@@ -117,8 +117,12 @@ class AnalyticsService:
                     app_name_suffix="analytics-summary",
                     existing_spark=self.spark,
                 ) as active_spark:
-                    for key, lpath, lim in missing_for_spark:
-                        df = active_spark.read.parquet(str(lpath)).limit(lim).toPandas()
+                    for key, pfiles, lim in missing_for_spark:
+                        df = (
+                            active_spark.read.parquet(*[str(p) for p in pfiles])
+                            .limit(lim)
+                            .toPandas()
+                        )
                         loaded_gold[key] = dataframe_to_json_records(df)
             except Exception:
                 logger.exception("Spark fallback failed while reading Gold analytics")

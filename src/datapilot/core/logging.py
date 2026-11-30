@@ -99,3 +99,15 @@ def get_logger(
 
     logger.propagate = False
     return logger
+
+
+def close_logger_handlers(name: str) -> None:
+    """Flush, close, and detach handlers from a named logger to prevent FD leaks."""
+    target = logging.getLogger(name)
+    for handler in list(target.handlers):
+        target.removeHandler(handler)
+        try:
+            handler.flush()
+            handler.close()
+        except OSError:
+            pass

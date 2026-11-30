@@ -27,7 +27,7 @@ flowchart LR
     D -->|"PASSED"| E["Gold Layer (Parquet)<br/>Daily Revenue, Category, Region, LTV"]
     D -->|"QUALITY_FAILED / FAILED"| AI["Gemini Tool-Calling Agent<br/>5 Validated Tools + Mock Mode"]
     AI -->|"POST /api/v1/agent/recommend"| HITL["Human Approval Queue<br/>Approve / Reject + Audit Trail"]
-    B & C & Q & E -.->|"AWS Mode / POST /api/v1/aws/sync/{run_id}"| AWS["AWS S3 + Glue 4.0 + Athena SQL"]
+    B & C & Q & E -.->|"AWS Mode / POST /api/v1/aws/sync/{run_id}"| AWS["AWS S3 + Glue 5.0 + Athena SQL"]
 ```
 
 ---
@@ -197,7 +197,7 @@ Set `GEMINI_API_KEY` in `.env` to enable Google Gemini (`google-genai`) synthesi
 .\.venv\Scripts\python.exe -m pytest tests/test_api.py -k "not end_to_end"
 
 # 4. PySpark Medallion, Glue Compatibility & Full Integration Tests
-.\.venv\Scripts\python.exe -m pytest tests/test_bronze_silver_gold.py tests/test_end_to_end_pipeline.py tests/test_aws_storage_and_glue.py tests/test_api.py -k "bronze or end_to_end or glue_etl_job or corrupt or schema_drift or empty_file or dirty_nulls"
+.\.venv\Scripts\python.exe -m pytest tests/test_bronze_silver_gold.py tests/test_end_to_end_pipeline.py tests/test_aws_storage_and_glue.py tests/test_api.py -k "bronze or end_to_end or glue_etl_job or corrupt or schema_drift or empty_file or dirty_nulls or discount_parsing or gold_currency"
 
 # 5. Frontend Production Build Check
 cd frontend && npm run build

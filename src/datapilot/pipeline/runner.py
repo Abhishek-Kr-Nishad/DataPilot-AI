@@ -11,6 +11,7 @@ from pathlib import Path
 from pyspark.sql import SparkSession
 
 from datapilot.config import AppSettings
+from datapilot.core.logging import close_logger_handlers
 from datapilot.logging_utils import get_logger
 from datapilot.metadata.models import PipelineRunRecord, QualityReport, utc_now_iso
 from datapilot.metadata.store import MetadataStore, create_metadata_store
@@ -69,7 +70,8 @@ def run_pipeline(
     run_id = _generate_run_id()
     effective_batch = batch_id or run_id
     log_file = settings.local.logs_dir / f"{run_id}.log"
-    logger = get_logger("datapilot.pipeline", level=settings.local.log_level, log_file=log_file)
+    run_logger_name = f"datapilot.pipeline.{run_id}"
+    logger = get_logger(run_logger_name, level=settings.local.log_level, log_file=log_file)
     store = metadata_store or create_metadata_store(settings)
 
     notes: list[str] = []
@@ -190,5 +192,6 @@ def run_pipeline(
         record.completed_at = utc_now_iso()
         record.duration_seconds = round(time.perf_counter() - t_start, 3)
         store.save_run(record)
+        close_logger_handlers(run_logger_name)
 
     return PipelineExecutionResult(run_record=record, quality_report=quality_report)

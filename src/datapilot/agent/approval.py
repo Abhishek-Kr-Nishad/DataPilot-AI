@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 import tempfile
+import threading
 from pathlib import Path
 
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select, update
 
 from datapilot.core.logging import get_logger
 from datapilot.database.session import DatabaseManager
@@ -18,6 +19,7 @@ from datapilot.schemas.domain import (
 )
 
 logger = get_logger("datapilot.agent.approval")
+_DECISION_LOCK = threading.RLock()
 
 
 def _atomic_write(path: Path, text: str) -> None:
@@ -103,13 +105,16 @@ class ApprovalStore:
         """List stored recovery recommendations newest-first, optionally filtered by run_id."""
         if self.db is not None:
             with self.db.session_scope() as session:
-                stmt = select(RecoveryRecommendationORM).order_by(
-                    desc(RecoveryRecommendationORM.created_at)
+                total_db = (
+                    session.scalar(select(func.count()).select_from(RecoveryRecommendationORM)) or 0
                 )
-                if run_id is not None:
-                    stmt = stmt.where(RecoveryRecommendationORM.run_id == run_id)
-                rows = session.scalars(stmt).all()
-                if rows:
+                if total_db > 0:
+                    stmt = select(RecoveryRecommendationORM).order_by(
+                        desc(RecoveryRecommendationORM.created_at)
+                    )
+                    if run_id is not None:
+                        stmt = stmt.where(RecoveryRecommendationORM.run_id == run_id)
+                    rows = session.scalars(stmt).all()
                     return [RecoveryRecommendation.model_validate_json(r.payload_json) for r in rows]
 
         items: list[RecoveryRecommendation] = []
@@ -137,58 +142,73 @@ class ApprovalStore:
         if decision not in ("APPROVED", "REJECTED"):
             raise ValueError(f"Decision must be 'APPROVED' or 'REJECTED', got {decision!r}")
 
-        rec = self.get_recommendation(recommendation_id)
-        if rec is None:
-            raise FileNotFoundError(f"Recommendation not found: {recommendation_id}")
-        if rec.approval_status != "PENDING_APPROVAL":
-            raise ValueError(
-                f"Recommendation {recommendation_id} already decided as {rec.approval_status}"
-            )
-
         decided_at = utc_now_iso()
-        updated = rec.model_copy(
-            update={
-                "approval_status": decision,
-                "approved_by": clean_reviewer,
-                "approved_at": decided_at,
-                "reviewer_notes": notes.strip() or None,
-            }
-        )
-        updated_payload = updated.model_dump_json(indent=2)
-        _atomic_write(
-            self.recommendations_dir / f"{recommendation_id}.json",
-            updated_payload,
-        )
-
-        audit = ApprovalDecision(
-            recommendation_id=recommendation_id,
-            run_id=updated.run_id,
-            decision=decision,  # type: ignore[arg-type]
-            reviewer=clean_reviewer,
-            notes=notes.strip(),
-            decided_at=decided_at,
-        )
-        audit_payload = audit.model_dump_json(indent=2)
         audit_path = self.decisions_dir / f"{recommendation_id}_{decision.lower()}.json"
-        _atomic_write(audit_path, audit_payload)
-
-        if self.db is not None:
-            with self.db.session_scope() as session:
-                rec_row = session.get(RecoveryRecommendationORM, recommendation_id)
-                if rec_row is not None:
-                    rec_row.approval_status = updated.approval_status
-                    rec_row.approved_by = clean_reviewer
-                    rec_row.payload_json = updated_payload
-                session.add(
-                    ApprovalDecisionORM(
-                        recommendation_id=recommendation_id,
-                        run_id=updated.run_id,
-                        decision=decision,
-                        reviewer=clean_reviewer,
-                        decided_at=decided_at,
-                        payload_json=audit_payload,
-                    )
+        with _DECISION_LOCK:
+            rec = self.get_recommendation(recommendation_id)
+            if rec is None:
+                raise FileNotFoundError(f"Recommendation not found: {recommendation_id}")
+            if rec.approval_status != "PENDING_APPROVAL":
+                raise ValueError(
+                    f"Recommendation {recommendation_id} already decided as {rec.approval_status}"
                 )
+
+            updated = rec.model_copy(
+                update={
+                    "approval_status": decision,
+                    "approved_by": clean_reviewer,
+                    "approved_at": decided_at,
+                    "reviewer_notes": notes.strip() or None,
+                }
+            )
+            updated_payload = updated.model_dump_json(indent=2)
+            audit = ApprovalDecision(
+                recommendation_id=recommendation_id,
+                run_id=updated.run_id,
+                decision=decision,  # type: ignore[arg-type]
+                reviewer=clean_reviewer,
+                notes=notes.strip(),
+                decided_at=decided_at,
+            )
+            audit_payload = audit.model_dump_json(indent=2)
+
+            if self.db is not None:
+                with self.db.session_scope() as session:
+                    rec_row = session.get(RecoveryRecommendationORM, recommendation_id)
+                    if rec_row is not None:
+                        stmt = (
+                            update(RecoveryRecommendationORM)
+                            .where(
+                                RecoveryRecommendationORM.recommendation_id == recommendation_id,
+                                RecoveryRecommendationORM.approval_status == "PENDING_APPROVAL",
+                            )
+                            .values(
+                                approval_status=updated.approval_status,
+                                approved_by=clean_reviewer,
+                                payload_json=updated_payload,
+                            )
+                        )
+                        result = session.execute(stmt)
+                        if result.rowcount == 0:
+                            raise ValueError(
+                                f"Recommendation {recommendation_id} already decided"
+                            )
+                    session.add(
+                        ApprovalDecisionORM(
+                            recommendation_id=recommendation_id,
+                            run_id=updated.run_id,
+                            decision=decision,
+                            reviewer=clean_reviewer,
+                            decided_at=decided_at,
+                            payload_json=audit_payload,
+                        )
+                    )
+
+            _atomic_write(
+                self.recommendations_dir / f"{recommendation_id}.json",
+                updated_payload,
+            )
+            _atomic_write(audit_path, audit_payload)
 
         logger.info(
             "Human decision recorded: rec=%s run=%s decision=%s reviewer=%s",
